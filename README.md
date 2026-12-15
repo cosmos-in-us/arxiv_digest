@@ -21,9 +21,6 @@ Single Python file, standard library only (Python 3.11+).
 cp config.example.toml config.toml   # then edit categories, keywords and mail settings
 ```
 
-`keywords_darkgalaxy.toml` is a larger example keyword set (dark galaxies, reionization / radiative transfer,
-cluster environments, AMR simulations) you can copy sections from.
-
 `config.toml` (your email settings) and `arxiv_data/` (your decisions) are listed in `.gitignore`.
 
 ## Daily workflow
@@ -182,5 +179,3 @@ If most of a new listing is already stored under another nearby date, `fetch` wa
 
 `arxiv_data/days/YYYY-MM-DD.json` holds every paper fetched for that date (title, authors, abstract, score, status).
 Status: `candidate` (undecided, at/above threshold) / `low` (undecided, below threshold) / `keep` / `drop`; sent papers carry a `sent` date.
-
-See `TODO.md` for known limitations and plans.

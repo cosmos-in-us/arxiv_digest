@@ -20,3 +20,7 @@ venv/
 .idea/
 .vscode/
  
+
+# private notes / my own keyword set
+TODO.md
+keywords_darkgalaxy.toml
