@@ -1,0 +1,22 @@
+
+# personal settings (email addresses, SMTP account) — commit config.example.toml instead
+config.toml
+ 
+# your data: fetched listings, decisions, config snapshots, generated emails, trash
+arxiv_data/
+bk/
+ 
+# logs (e.g. from cron)
+*.log
+ 
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+ 
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+ 

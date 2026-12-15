@@ -1,0 +1,67 @@
+# arxiv_digest example config — copy to config.toml and edit.
+# (The keywords below are an example set for galaxies / dark matter; replace them with your own interests.)
+
+# Folder for per-date data (JSON) and generated emails. Relative paths are relative to this file.
+data_dir = "arxiv_data"
+
+[filter]
+# Categories to fetch (requested together; duplicates are merged)
+categories = ["astro-ph.GA", "astro-ph.CO"]
+include_cross_lists = true      # include papers cross-listed from other categories
+include_replacements = false    # skip re-announcements of revised versions (v2, v3, ...)
+threshold = 4                   # papers scoring at least this become candidates — tune as needed
+title_weight = 2                # a keyword in the title counts weight × 2
+clean_latex = true              # tidy titles: H$\alpha$ → Hα, M$_\odot$ → M⊙, ...
+
+# ── Keywords = weight ─────────────────────────────────────────────
+#  * case-insensitive, matches the start of a word: "galax" → galaxy, galaxies (not galactic)
+#  * a space also matches a hyphen: "dwarf galax" → "dwarf-galaxy" too
+#  * terms starting with "re:" are regular expressions (case-sensitive — handy for acronyms like HI)
+[keywords]
+"dwarf galax" = 3
+"dwarf" = 1
+"galaxy interaction" = 3
+"interacting" = 2
+"merger" = 2
+"merging" = 1.5
+"tidal" = 1.5
+"counter-rotat" = 2
+"gas kinematic" = 1.5
+"dark matter halo" = 2
+"DM halo" = 2
+"concentration-mass" = 2
+"CAMELS" = 1.5
+"re:\\bHI\\b" = 1
+"re:\\bDESI\\b" = 1
+
+# ── Words that lower the score (by the given amount) ──────────────
+[exclude]
+"white dwarf" = 3
+"exoplanet" = 5
+"pulsar" = 3
+
+# ── Authors to watch = bonus (accent-insensitive: "Micic" matches Mićić) ──
+[authors]
+"Kaviraj" = 4
+
+[review]
+# In review, also pick N key phrases from each abstract (besides your keywords) and show them in cyan (0 = off).
+# Phrases that are frequent in this abstract but rare across all stored papers (TF-IDF). Does not affect scoring.
+auto_keywords = 5
+
+# ── Email ─────────────────────────────────────────────────────────
+[mail]
+from = "Your Name <me@example.com>"
+to = ["journal-club@example.com"]
+# bcc = ["someone@example.com"]
+# {start} {end} = first/last date (MM/DD), {count} = number of papers
+subject = "[arXiv] {start} – {end} ({count} papers)"
+intro = ""          # text at the top of the email (empty = none)
+signature = ""      # text at the bottom (empty = none)
+
+smtp_host = "smtp.gmail.com"
+smtp_port = 587     # 587 = STARTTLS, 465 = SSL
+smtp_user = "me@example.com"
+# Do not put the password here; use an environment variable:
+#   export ARXIV_DIGEST_SMTP_PASSWORD='your app password'
+# (if it is not set, send asks for it)
