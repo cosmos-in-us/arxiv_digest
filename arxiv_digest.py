@@ -5,7 +5,7 @@ arxiv_digest.py — daily arXiv listing → keyword pre-filter → your final pi
 
 Commands
   fetch    fetch an arXiv listing, score it and pick candidates (today: RSS, past dates: -d / --week, file: -f)
-  review   go through candidates one by one (y/n) or as a numbered list and decide what to keep
+  review   go through candidates one by one (y/n; l = title list view) or as a numbered list and decide what to keep
   show     list one date's papers by score (read-only)
   add      add a paper that was not in a listing by its arXiv ID (marked 'keep')
   rescore  recompute scores with the current config
@@ -82,6 +82,14 @@ def hl(s: str) -> str:
 
 def cyan(s: str) -> str:
     return f"\033[36m{s}\033[0m" if _TTY else s
+
+
+def green(s: str) -> str:
+    return f"\033[32m{s}\033[0m" if _TTY else s
+
+
+def red(s: str) -> str:
+    return f"\033[31m{s}\033[0m" if _TTY else s
 
 
 # ───────────────────────────── config ─────────────────────────────
@@ -1088,10 +1096,174 @@ def show_paper(p, idx, total, rules, full=False):
         print("  " + highlight(line, rules))
 
 
-PROMPT = "[y] keep  [n] drop  [a] full abstract  [o] open  [Enter] skip  [b] back  [q] quit > "
+PROMPT = "[y] keep  [n] drop  [a] full abstract  [o] open  [l] list  [Enter] skip  [b] back  [q] quit > "
+
+
+# ── list view (curses): browse the queue as titles, jump to a paper, decide many at once ──
+
+LIST_KEYS = ["[↑↓] move", "[Enter] review page", "[y] keep", "[n] drop", "[u] undo", "[Space] select",
+             "[Y/N] rest → keep/drop", "[h] hide decided", "[o] open", "[q] back", "[Q] quit"]
+
+
+def _pack_keys(items: list[str], width: int) -> list[str]:
+    """Join key hints with two spaces, wrapping only between hints."""
+    lines, cur = [], ""
+    for it in items:
+        cand = f"{cur}  {it}" if cur else it
+        if cur and len(cand) > width:
+            lines.append(cur)
+            cand = it
+        cur = cand
+    return lines + [cur]
+
+
+def _clip(s: str, width: int) -> str:
+    """Cut s to `width` terminal columns (wide CJK characters count as two)."""
+    out, w = [], 0
+    for ch in s:
+        cw = 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+        if w + cw > width:
+            while out and w > width - 1:
+                w -= 2 if unicodedata.east_asian_width(out.pop()) in "WF" else 1
+            return "".join(out) + "…"
+        out.append(ch)
+        w += cw
+    return "".join(out)
+
+
+def list_view(cfg, day, queue, rules, start: int, orig: dict) -> tuple[str, int]:
+    """Full-screen title list. Returns ("goto", i) to open paper i, ("back", start) or ("quit", start).
+    y/n/u/Y/N change statuses and save immediately, like the one-by-one review."""
+    try:
+        import curses
+        import locale
+    except ImportError:
+        print("The list view needs the curses module (not available on this system).")
+        return "back", start
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print("The list view needs an interactive terminal.")
+        return "back", start
+    locale.setlocale(locale.LC_ALL, "")
+    os.environ.setdefault("ESCDELAY", "25")          # Esc reacts at once instead of after 1 s
+    title = f"{date_label(dt.date.fromisoformat(day['date']))} ({day['date']})"
+    th = rules["threshold"]
+
+    def loop(scr):
+        curses.curs_set(0)
+        try:
+            curses.use_default_colors()
+            curses.init_pair(1, curses.COLOR_GREEN, -1)
+            curses.init_pair(2, curses.COLOR_RED, -1)
+            curses.init_pair(3, curses.COLOR_YELLOW, -1)
+            green, red, yellow = (curses.color_pair(k) for k in (1, 2, 3))
+        except curses.error:
+            green = red = yellow = 0
+        cur, top, hide, msg = start, 0, False, ""
+        sel: set[int] = set()
+        pending = None                                   # "Y"/"N" waiting for a second press
+
+        def decided(i):
+            return queue[i]["status"] in ("keep", "drop")
+
+        def mark(idxs, status):
+            for i in idxs:
+                queue[i]["status"] = status if status else orig[queue[i]["id"]]
+            save_day(cfg, day)
+
+        while True:
+            rows = [i for i in range(len(queue)) if not (hide and decided(i)) or i == cur]
+            pos = rows.index(cur) if cur in rows else 0
+            h, w = scr.getmaxyx()
+            help_lines = _pack_keys(LIST_KEYS, w - 1)
+            body = max(1, h - 2 - len(help_lines))
+            top = min(max(top, pos - body + 1), pos)
+            scr.erase()
+            n_left = sum(not decided(i) for i in range(len(queue)))
+            head = (f" {title}   {n_left} undecided / {len(queue)}   threshold {th:g}"
+                    + ("   [decided hidden]" if hide else "") + (f"   {len(sel)} selected" if sel else ""))
+            scr.addstr(0, 0, _clip(head, w - 1), curses.A_BOLD)
+            for r, i in enumerate(rows[top:top + body]):
+                p = queue[i]
+                st = p["status"]
+                sym = {"keep": "✓", "drop": "✗", "candidate": "·"}.get(st, " ")
+                line = (f"{'▶' if i == cur else ' '}{'●' if i in sel else ' '}{sym} {p.get('score', 0):>5g}  "
+                        f"{' '.join(p['title'].split())} ({fmt_authors(p['authors'])})")
+                attr = green if st == "keep" else red if st == "drop" else (
+                    curses.A_DIM if p.get("score", 0) < th else 0)
+                if i == cur:
+                    attr |= curses.A_REVERSE
+                try:
+                    scr.addstr(1 + r, 0, _clip(line, w - 1), attr)
+                except curses.error:
+                    pass
+            try:
+                scr.addstr(h - 1 - len(help_lines), 0, _clip(msg, w - 1), yellow | curses.A_BOLD)
+                for r, hl_line in enumerate(help_lines):
+                    scr.addstr(h - len(help_lines) + r, 0, _clip(hl_line, w - 1), curses.A_DIM)
+            except curses.error:
+                pass
+            scr.refresh()
+
+            k = scr.get_wch()
+            msg = ""
+            if pending and k != pending[0]:
+                pending = None
+            if k in (curses.KEY_UP, "k"):
+                cur = rows[max(0, pos - 1)]
+            elif k in (curses.KEY_DOWN, "j"):
+                cur = rows[min(len(rows) - 1, pos + 1)]
+            elif k == curses.KEY_PPAGE:
+                cur = rows[max(0, pos - body)]
+            elif k == curses.KEY_NPAGE:
+                cur = rows[min(len(rows) - 1, pos + body)]
+            elif k in (curses.KEY_HOME, "g"):
+                cur = rows[0]
+            elif k in (curses.KEY_END, "G"):
+                cur = rows[-1]
+            elif k in ("\n", "\r", curses.KEY_ENTER):
+                return "goto", cur
+            elif k == " ":
+                sel ^= {cur}
+                cur = rows[min(len(rows) - 1, pos + 1)]
+            elif k in ("y", "n", "u"):
+                targets = sorted(sel) or [cur]
+                mark(targets, {"y": "keep", "n": "drop", "u": None}[k])
+                msg = f"{len(targets)} → {queue[targets[0]]['status']}" if len(targets) > 1 else ""
+                if not sel:
+                    cur = rows[min(len(rows) - 1, pos + 1)]
+                sel.clear()
+            elif k in ("Y", "N"):
+                rest = [i for i in range(cur, len(queue)) if not decided(i)]
+                status = "keep" if k == "Y" else "drop"
+                if not rest:
+                    msg = "No undecided papers from here down."
+                elif pending == (k, len(rest)):
+                    mark(rest, status)
+                    msg, pending = f"{len(rest)} papers → {status}  (u on a line to undo)", None
+                else:
+                    pending = (k, len(rest))
+                    msg = f"Press {k} again: all {len(rest)} undecided papers from here down → {status}"
+            elif k == "h":
+                hide = not hide
+            elif k == "o":
+                webbrowser.open(abs_url(queue[cur]))
+            elif k in ("q", "l", "\x1b"):
+                return "back", start
+            elif k == "Q":
+                return "quit", start
+
+    return curses.wrapper(loop)
 
 
 def review_interactive(cfg, day, queue, rules) -> bool:
+    orig = {p["id"]: p["status"] for p in queue}   # for undo in the list view
+    touched: set[str] = set()                      # decided in the list view → skipped when moving on
+
+    def next_from(j):
+        while j < len(queue) and queue[j]["id"] in touched:
+            j += 1
+        return j
+
     i = 0
     while 0 <= i < len(queue):
         p = queue[i]
@@ -1102,21 +1274,29 @@ def review_interactive(cfg, day, queue, rules) -> bool:
             except EOFError:
                 return False
             if ans in ("y", "k"):
-                p["status"] = "keep"; save_day(cfg, day); i += 1; break
+                p["status"] = "keep"; save_day(cfg, day); i = next_from(i + 1); break
             if ans in ("n", "d", "x"):
-                p["status"] = "drop"; save_day(cfg, day); i += 1; break
+                p["status"] = "drop"; save_day(cfg, day); i = next_from(i + 1); break
             if ans in ("", "s"):
-                i += 1; break
+                i = next_from(i + 1); break
             if ans == "b":
                 i = max(0, i - 1); break
             if ans == "q":
                 return False
+            if ans == "l":
+                before = {q["id"]: q["status"] for q in queue}
+                act, j = list_view(cfg, day, queue, rules, i, orig)
+                touched |= {q["id"] for q in queue if q["status"] != before[q["id"]]}
+                if act == "quit":
+                    return False
+                i = j if act == "goto" else next_from(i)
+                break
             if ans == "a":
                 show_paper(p, i + 1, len(queue), rules, full=True)
             elif ans == "o":
                 webbrowser.open(abs_url(p))
             else:
-                print("Type one of y / n / a / o / Enter / b / q.")
+                print("Type one of y / n / a / o / l / Enter / b / q.")
     return True
 
 
@@ -1224,14 +1404,17 @@ def cmd_show(args, cfg):
         ps = ps[:args.top]
     mark = {"keep": "✓", "drop": "✗", "candidate": "·", "low": " "}
     print(bold(f"{date_label(d)} ({d.isoformat()})") +
-          dim(f"  {len(ps)} papers by score  [threshold {th:g}]   ✓ kept  ✗ dropped  · candidate (undecided)"))
+          dim(f"  {len(ps)} papers by score  [threshold {th:g}]   ") + green("✓ kept") + "  " + red("✗ dropped") +
+          dim("  · candidate (undecided)"))
     divider_done = args.low
     for n, p in enumerate(ps, 1):
         if not divider_done and p.get("score", 0) < th:
             print(dim(f"  {'─' * 28} below threshold {th:g} {'─' * 28}"))
             divider_done = True
-        print(f"{n:>4}. {mark.get(p['status'], '?')} {p.get('score', 0):>5g}  {p['title']} "
-              f"({fmt_authors(p['authors'])})")
+        line = (f"{n:>4}. {mark.get(p['status'], '?')} {p.get('score', 0):>5g}  {p['title']} "
+                f"({fmt_authors(p['authors'])})")
+        paint = {"keep": green, "drop": red}.get(p["status"]) or (dim if p.get("score", 0) < th else str)
+        print(paint(line))
         if args.verbose:
             print(dim(f"              {abs_url(p)}   {', '.join(p.get('hits', [])) or '(no keywords)'}"))
         elif p.get("hits"):

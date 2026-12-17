@@ -36,8 +36,25 @@ python arxiv_digest.py review     # go through candidates: y (keep) / n (drop)
 - `review --redo -d 10/26` : include papers you already decided
 - `show -d 12/14` : list a date's papers by score, **read-only** (divider at the threshold; ✓ kept ✗ dropped · candidate).
   `--low` below threshold only, `-n 20` top 20, `--min 2` score ≥ 2, `-v` show abs links
-- Keys in review: `y` keep, `n` drop, `Enter` skip (stays undecided), `a` full abstract, `o` open abs page, `b` back, `q` quit.
+- Keys in review: `y` keep, `n` drop, `Enter` skip (stays undecided), `a` full abstract, `o` open abs page, `l` list view, `b` back, `q` quit.
   Every decision is saved immediately.
+- **List view** (`l` during review): a full-screen list of the queue, one line per paper: `score  title (authors)`.
+  Green = kept, red = dropped, `·` = candidate, dimmed = below threshold.
+
+  | Key | Action |
+  |---|---|
+  | `↑` `↓` / `j` `k`, `PgUp` `PgDn`, `g` `G` | move |
+  | `Enter` | open that paper's review page |
+  | `y` / `n` | keep / drop the paper (or every selected paper) |
+  | `Space` | select / unselect (then `y` / `n` applies to the selection) |
+  | `Y` / `N` (press twice) | keep / drop **every undecided paper from the cursor down** |
+  | `u` | undo: back to its original state (candidate / below threshold) |
+  | `h` | hide / show decided papers |
+  | `o` | open abs page |
+  | `q` / `Esc` / `l` | back to the paper you were reviewing · `Q` quit review |
+
+  Changes are saved immediately. Papers you decided in the list are skipped when the one-by-one review moves on,
+  so e.g. `review --all` → look at the top few → `l` → `N` `N` on the first uninteresting one finishes the date.
 - Colours: in titles and abstracts **yellow** = your keywords. Below the title, a **cyan `key phrases:`** line shows automatic key phrases.
   - Key phrases are 1–3 word phrases that are frequent in this abstract but rare across all stored papers (TF-IDF), skipping text your keywords already matched.
   - Number per paper: `[review] auto_keywords = 5` in `config.toml`; just this run: `review --auto 3`; off: `--auto 0`.
