@@ -34,8 +34,11 @@ python arxiv_digest.py review     # go through candidates: y (keep) / n (drop)
 - `review --all` : also include papers below the threshold (to check you did not miss anything)
 - `review --low` : only papers below the threshold, by score
 - `review --redo -d 10/26` : include papers you already decided
-- `show -d 12/14` : list a date's papers by score, **read-only** (divider at the threshold; ✓ kept ✗ dropped · candidate).
-  `--low` below threshold only, `-n 20` top 20, `--min 2` score ≥ 2, `-v` show abs links
+- `show -d 12/14` : list a date's papers by score, one line each: `✓ title (authors)`, **read-only**
+  (divider at the threshold; ✓ kept ✗ dropped · candidate). Long titles are shortened to fit the terminal.
+  `--low` below threshold only, `-n 20` top 20, `--min 2` score ≥ 2, `-v` also show score, keywords and abs links
+- `show --kept` (`-k`) : only the papers you kept (y). `show -k -d 12/14` for one date,
+  `show -k --days 7` for every stored date in the last 7 days (with a total at the end). `· sent` marks papers already emailed.
 - Keys in review: `y` keep, `n` drop, `Enter` skip (stays undecided), `a` full abstract, `o` open abs page, `l` list view, `b` back, `q` quit.
   Every decision is saved immediately.
 - **List view** (`l` during review): a full-screen list of the queue, one line per paper: `score  title (authors)`.

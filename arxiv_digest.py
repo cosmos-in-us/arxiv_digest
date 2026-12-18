@@ -1380,50 +1380,84 @@ def cmd_review(args, cfg):
 # ───────────────────────────── command: show ─────────────────────────────
 
 def cmd_show(args, cfg):
-    """List one date's papers by score. Read-only (does not change any status)."""
+    """List papers by score, one date (default: the most recent) or the last --days N days. Read-only."""
     rules = build_rules(cfg)
+    days = all_days(cfg)
     if args.date:
-        d = parse_date(args.date)
+        dates = [parse_date(args.date)]
+    elif args.days:
+        start = dt.date.today() - dt.timedelta(days=args.days - 1)
+        dates = [d for d in days if d >= start]
+    elif days:
+        dates = [days[-1]]
     else:
-        days = all_days(cfg)
-        if not days:
-            print("No dates stored.")
-            return
-        d = days[-1]
+        dates = []
+    if not dates:
+        print("No dates stored." if not days else f"No stored dates in the last {args.days} days.")
+        return
+    shown = sum(show_day(cfg, d, args, rules, single=len(dates) == 1) for d in dates)
+    if args.kept and len(dates) > 1:
+        print(("\n" if shown else "") + dim(f"{shown} kept papers on {len(dates)} stored dates "
+                                             f"({dates[0].isoformat()} … {dates[-1].isoformat()})"))
+
+
+def show_day(cfg, d: dt.date, args, rules, single: bool = True) -> int:
+    """Print one date's list. Returns the number of papers printed."""
     day = load_day(cfg, d)
     ps = sorted(day["papers"], key=lambda p: (-p.get("score", 0), p["id"]))
     if not ps:
-        print(f"{date_label(d)}: no papers stored.")
-        return
+        if single:
+            print(f"{date_label(d)}: no papers stored.")
+        return 0
     th = rules["threshold"]
+    if args.kept:
+        ps = [p for p in ps if p["status"] == "keep"]
     if args.low:
         ps = [p for p in ps if p.get("score", 0) < th]
     if args.min is not None:
         ps = [p for p in ps if p.get("score", 0) >= args.min]
     if args.top:
         ps = ps[:args.top]
+    if args.kept and not ps:
+        if single:
+            print(f"{date_label(d)} ({d.isoformat()}): no kept papers.")
+        return 0
+    if not single:
+        print()
+    compact = not args.verbose                       # one line per paper; -v adds score, keywords, links
     mark = {"keep": "✓", "drop": "✗", "candidate": "·", "low": " "}
-    print(bold(f"{date_label(d)} ({d.isoformat()})") +
-          dim(f"  {len(ps)} papers by score  [threshold {th:g}]   ") + green("✓ kept") + "  " + red("✗ dropped") +
-          dim("  · candidate (undecided)"))
-    divider_done = args.low
+    head = bold(f"{date_label(d)} ({d.isoformat()})")
+    if args.kept:
+        print(head + dim(f"  {len(ps)} kept" if compact else f"  {len(ps)} kept papers by score  [threshold {th:g}]"))
+    else:
+        print(head + dim(f"  {len(ps)} papers by score  [threshold {th:g}]   ") + green("✓ kept") + "  " +
+              red("✗ dropped") + dim("  · candidate (undecided)"))
+    width = shutil.get_terminal_size((100, 20)).columns - 1
+    divider_done = args.low or (args.kept and compact)
     for n, p in enumerate(ps, 1):
         if not divider_done and p.get("score", 0) < th:
             print(dim(f"  {'─' * 28} below threshold {th:g} {'─' * 28}"))
             divider_done = True
+        paint = {"keep": green, "drop": red}.get(p["status"]) or (dim if p.get("score", 0) < th else str)
+        sent = "  · sent" if p.get("sent") else ""
+        if compact:
+            num = f"{n:>4}. " + ("" if args.kept else f"{mark.get(p['status'], '?')} ")
+            title, who = " ".join(p["title"].split()), f" ({fmt_authors(p['authors'])})"
+            if _TTY:                                   # shorten the title, keep the authors visible
+                title = _clip(title, max(20, width - len(num) - len(who) - len(sent)))
+            print(paint(f"{num}{title}{who}") + dim(sent))
+            continue
         line = (f"{n:>4}. {mark.get(p['status'], '?')} {p.get('score', 0):>5g}  {p['title']} "
                 f"({fmt_authors(p['authors'])})")
-        paint = {"keep": green, "drop": red}.get(p["status"]) or (dim if p.get("score", 0) < th else str)
-        print(paint(line))
-        if args.verbose:
-            print(dim(f"              {abs_url(p)}   {', '.join(p.get('hits', [])) or '(no keywords)'}"))
-        elif p.get("hits"):
-            print(dim(f"              {', '.join(p['hits'])}"))
-    if day.get("config") and day["config"] != snapshot_id(config_snapshot(cfg)):
+        print(paint(line) + dim(sent))
+        print(dim(f"              {abs_url(p)}   {', '.join(p.get('hits', [])) or '(no keywords)'}"))
+    if not compact and day.get("config") and day["config"] != snapshot_id(config_snapshot(cfg)):
         print(dim(f"\n※ This date was scored with a different config ({day['config']}). "
                   f"To rescore with the current one: rescore -d {d.isoformat()}"))
-    print(dim(f"\nTo keep any of the below-threshold ones: review --low -d {d.isoformat()}  "
-              f"(or by number: review --low -l -d {d.isoformat()})"))
+    if single and not args.kept:
+        print(dim(f"\nTo keep any of the below-threshold ones: review --low -d {d.isoformat()}  "
+                  f"(or by number: review --low -l -d {d.isoformat()})"))
+    return len(ps)
 
 
 # ───────────────────────────── command: status ─────────────────────────────
@@ -1761,10 +1795,12 @@ def main(argv=None):
 
     p = sub.add_parser("show", help="list one date's papers by score (read-only)")
     p.add_argument("-d", "--date", help="date (default: the most recent one)")
+    p.add_argument("--days", type=int, metavar="N", help="every stored date in the last N days (instead of one date)")
+    p.add_argument("-k", "--kept", action="store_true", help="only papers you kept (y)")
     p.add_argument("--low", action="store_true", help="only below the threshold")
     p.add_argument("--min", type=float, help="only papers scoring at least this")
     p.add_argument("-n", "--top", type=int, help="only the top N")
-    p.add_argument("-v", "--verbose", action="store_true", help="also show abs links")
+    p.add_argument("-v", "--verbose", action="store_true", help="also show score, keywords and abs links")
 
     p = sub.add_parser("status", help="progress per date")
     p.add_argument("--days", type=int, default=14, help="how many recent dates (default 14)")
