@@ -265,9 +265,16 @@ def clean_tex(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+# Only real HTML tags: "$5 < z < 30$ ... $z>8$" in an abstract is maths, not a tag.
+_TAG_RE = re.compile(
+    r"<!--.*?-->|</?(?:a|abbr|b|blockquote|br|code|dd|div|dl|dt|em|h[1-6]|hr|i|img|input|label|li|math|ol|p|pre|"
+    r"small|span|strong|sub|sup|svg|table|tbody|td|th|tr|tt|u|ul)"
+    r"(?:\s+[\w:-]+\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s\"'<>]+))*\s*/?>", re.S | re.I)
+
+
 def plain(s: str) -> str:
     """Strip HTML tags/entities and normalise whitespace."""
-    s = re.sub(r"<[^>]+>", " ", s or "")
+    s = _TAG_RE.sub(" ", s or "")
     return re.sub(r"\s+", " ", html.unescape(s)).strip()
 
 
