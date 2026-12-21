@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="arxiv_digest icon: a smiling paper wearing an arXiv headband and holding a check mark">
+  <rect width="512" height="512" rx="116" fill="#A9CBFF"/>
+  <g stroke="#2B3252" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">
+    <!-- feet and left arm -->
+    <path d="M212 420v26M296 420v26M128 318q-34 4-42-30" fill="none"/>
+    <!-- paper body -->
+    <path d="M162 62h152l70 70v254a36 36 0 0 1-36 36H162a36 36 0 0 1-36-36V98a36 36 0 0 1 36-36z" fill="#fff"/>
+    <path d="M314 62l70 70h-50a20 20 0 0 1-20-20z" fill="#DCE6FA"/>
+    <!-- headband -->
+    <rect x="76" y="138" width="360" height="106" rx="30" fill="#FFD34D"/>
+  </g>
+  <!-- "arXiv", drawn as strokes so no font is needed -->
+  <g fill="none" stroke="#2B3252" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" transform="translate(9 9)">
+    <circle cx="136" cy="186" r="21"/>
+    <path d="M157 165v42"/>
+    <path d="M189 165v42M189 186q3-21 25-21"/>
+    <path d="M238 145l46 62M284 145l-46 62"/>
+    <path d="M311 167v40M311 145v.1"/>
+    <path d="M336 166l18 41 18-41"/>
+  </g>
+  <!-- face -->
+  <g transform="translate(-7 -4)">
+  <g fill="#2B3252"><circle cx="204" cy="300" r="17"/><circle cx="306" cy="300" r="17"/></g>
+  <g fill="#fff"><circle cx="210" cy="294" r="6"/><circle cx="312" cy="294" r="6"/></g>
+  <g fill="#FFB3C1"><ellipse cx="172" cy="336" rx="21" ry="13"/><ellipse cx="338" cy="336" rx="21" ry="13"/></g>
+  <path d="M233 322q22 27 44 0" fill="none" stroke="#2B3252" stroke-width="11" stroke-linecap="round"/>
+  </g>
+  <!-- kept -->
+  <g transform="translate(12 12) translate(386 394) scale(.93) translate(-386 -394)">
+  <circle cx="386" cy="394" r="56" fill="#3CC586" stroke="#2B3252" stroke-width="13"/>
+  <path d="M361 396l18 18 33-38" fill="none" stroke="#fff" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

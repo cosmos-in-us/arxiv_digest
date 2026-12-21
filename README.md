@@ -1,4 +1,6 @@
-# arxiv_digest
+<p align="center"><img src="assets/icon.svg" alt="" width="128"></p>
+
+<h1 align="center">arxiv_digest</h1>
 
 Read the arXiv papers that matter to you, and skip the rest.
 
@@ -338,3 +340,5 @@ Papers you emailed also have a `sent` date.
 ## License
 
 [MIT](LICENSE)
+
+This is a personal project. It uses arXiv's public listings and is not affiliated with or endorsed by arXiv.
