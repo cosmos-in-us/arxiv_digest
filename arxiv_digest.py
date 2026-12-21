@@ -14,6 +14,7 @@ Commands
   config   which scoring config each date used, and how it differs
   digest   group kept papers by date into an email body (.md / .html / .eml)
   send     send the digest via SMTP (preview and confirmation first)
+  setup-mail  set up the email account once: addresses, password, and a test login
 
 Standard library only (Python 3.11+), no third-party packages. See README.md for usage.
 """
@@ -35,6 +36,7 @@ import re
 import shutil
 import smtplib
 import ssl
+import subprocess
 import sys
 import textwrap
 import time
@@ -1602,8 +1604,16 @@ def cmd_config(args, cfg):
 
 def collect(args, cfg) -> list[tuple[dt.date, list[dict]]]:
     days = all_days(cfg)
-    ranged = bool(args.date_from or args.date_to or args.days)
-    if ranged:
+    ranged = bool(args.date_from or args.date_to or args.days or args.week)
+    if args.week:
+        if args.date_from or args.date_to or args.days:
+            sys.exit("Use --week on its own, not with --from / --to / --days.")
+        ref = parse_date(args.week) if args.week != "latest" else (days[-1] if days else dt.date.today())
+        monday = ref - dt.timedelta(days=ref.weekday())
+        friday = monday + dt.timedelta(days=4)
+        print(dim(f"week: {date_label(monday)} – {date_label(friday)}"), file=sys.stderr)
+        days = [d for d in days if monday <= d <= friday]
+    elif ranged:
         end = parse_date(args.date_to) if args.date_to else dt.date.today()
         if args.date_from:
             start = parse_date(args.date_from)
@@ -1715,22 +1725,221 @@ def cmd_digest(args, cfg):
         print(dim("Marked as sent (they will not be in the next default digest)."))
 
 
+KEYCHAIN_SERVICE = "arxiv-digest-smtp"
+
+
+def keychain_password() -> str | None:
+    """SMTP password from the macOS keychain, or None if there is none (or this is not a Mac)."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        r = subprocess.run(["/usr/bin/security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
+                           capture_output=True, text=True)
+    except OSError:
+        return None
+    return r.stdout.strip() or None if r.returncode == 0 else None
+
+
+def save_keychain_password(account: str, pw: str) -> bool:
+    """Replace the stored password. Goes through stdin, so it never shows up in the process list."""
+    if sys.platform != "darwin":
+        return False
+    sec = "/usr/bin/security"
+    try:
+        while subprocess.run([sec, "delete-generic-password", "-s", KEYCHAIN_SERVICE],
+                             capture_output=True).returncode == 0:
+            pass                                     # old entries, whatever account they were saved under
+        subprocess.run([sec, "-i"], capture_output=True, text=True,
+                       input=f"add-generic-password -U -a {account} -s {KEYCHAIN_SERVICE} -X {pw.encode().hex()}\n")
+    except OSError:
+        return False
+    return keychain_password() == pw
+
+
+def smtp_connect(host: str, port: int, starttls: bool = True, timeout: float = 60) -> smtplib.SMTP:
+    ctx = ssl.create_default_context()
+    if port == 465:
+        return smtplib.SMTP_SSL(host, port, context=ctx, timeout=timeout)
+    server = smtplib.SMTP(host, port, timeout=timeout)
+    if starttls:
+        try:
+            server.starttls(context=ctx)
+        except Exception:
+            server.close()
+            raise
+    return server
+
+
+def set_mail_values(text: str, new: dict) -> str | None:
+    """Set keys under [mail] in the config text, keeping comments and everything else.
+    Returns None if the result would not read back exactly as intended."""
+    want = tomllib.loads(text)
+    want["mail"] = {**want.get("mail", {}), **new}
+    lines = text.split("\n")
+    start = next((i for i, l in enumerate(lines) if re.match(r"\s*\[mail\]", l)), None)
+    if start is None:
+        lines += ["[mail]"]
+        start = len(lines) - 1
+    for key, val in new.items():
+        end = next((i for i in range(start + 1, len(lines)) if re.match(r"\s*\[[^\]]+\]\s*(#.*)?$", lines[i])), len(lines))
+        for i in range(start + 1, end):
+            m = re.match(rf"\s*{key}\s*=\s*(?:\"[^\"]*\"|'[^']*'|\[[^\]]*\]|[\w.+-]+)(\s*#.*)?\s*$", lines[i])
+            if m:
+                lines[i] = f"{key} = {_toml_val(val)}{m.group(1) or ''}"
+                break
+        else:
+            lines.insert(start + 1, f"{key} = {_toml_val(val)}")
+    out = "\n".join(lines)
+    try:
+        return out if tomllib.loads(out) == want else None
+    except tomllib.TOMLDecodeError:
+        return None
+
+
+ADDR_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+GMAIL_HOST = "smtp.gmail.com"
+
+
+def cmd_setup_mail(args, cfg):
+    """Ask for the mail settings, test the login, and only then save them. Sends nothing."""
+    mail = cfg.get("mail", {})
+    real = lambda a: a if ADDR_RE.fullmatch(a or "") and not a.lower().endswith("@example.com") else ""
+
+    def ask(label, default="", check=None, hint=""):
+        while True:
+            ans = input(f"{label}{f' [{default}]' if default else ''}: ").strip() or default
+            if check is None or check(ans):
+                return ans
+            print(f"  {hint}")
+
+    try:
+        old_name, old_from = email.utils.parseaddr(mail.get("from", ""))
+        old_from = real(old_from)
+        addr = ask("Your email address", old_from, ADDR_RE.fullmatch, "That is not an email address.")
+        name = ask("Your name (shown as the sender)", old_name if old_from else "")
+        old_to = mail.get("to", [])
+        old_to = [a for a in ([old_to] if isinstance(old_to, str) else old_to)
+                  if real(email.utils.parseaddr(a)[1])]
+        split = lambda s: [x.strip() for x in s.split(",") if x.strip()]
+        to = split(ask("Send to (comma-separated)", ", ".join(old_to) or addr,
+                       lambda s: split(s) and all(ADDR_RE.fullmatch(email.utils.parseaddr(x)[1]) for x in split(s)),
+                       "Not an email address (separate several with commas)."))
+        if addr.lower().endswith(("@gmail.com", "@googlemail.com")):
+            host = GMAIL_HOST
+        else:
+            host = ask("SMTP server of your mail provider", mail.get("smtp_host", ""),
+                       lambda s: re.fullmatch(r"[A-Za-z0-9.-]+", s), "e.g. smtp.gmail.com")
+        gmail = host == GMAIL_HOST
+
+        print(f"\nconnecting to {host} ...")
+        port, errors = None, []
+        ports = [465, 587]
+        if host == mail.get("smtp_host") and mail.get("smtp_port") not in (None, *ports):
+            ports.insert(0, int(mail["smtp_port"]))
+        for p in ports:
+            try:
+                smtp_connect(host, p, timeout=10).close()
+                port = p
+                break
+            except Exception as e:
+                errors.append(f"  port {p}: {e}")
+        if port is None:
+            sys.exit("Could not connect. Nothing was saved.\n" + "\n".join(errors))
+        print(green(f"✓ connected (port {port})"))
+
+        def login_ok(pw):
+            try:
+                server = smtp_connect(host, port, timeout=20)
+                try:
+                    server.login(addr, pw)
+                finally:
+                    server.close()
+                return True
+            except (smtplib.SMTPAuthenticationError, smtplib.SMTPServerDisconnected):
+                return False
+            except Exception as e:
+                sys.exit(f"Login test failed: {e}\nNothing was saved.")
+
+        # same account as before: reuse the saved password (it belongs to the sender, not the recipients)
+        same = addr.lower() == str(mail.get("smtp_user", "")).lower() and host == mail.get("smtp_host")
+        pw = keychain_password() if same and not args.new_password else None
+        reused = bool(pw) and login_ok(pw)
+        if pw and not reused:
+            print("The saved password no longer works; please enter a new one.")
+        if not reused:
+            if gmail:
+                print("\nGmail needs an app password (16 letters), not your account password.\n"
+                      "Create one here (any app name will do): https://myaccount.google.com/apppasswords")
+            for attempt in range(3):
+                pw = getpass.getpass("App password (nothing is shown while you paste): " if gmail
+                                     else "Password (nothing is shown while you type): ")
+                if gmail:
+                    pw = "".join(pw.split())         # Google shows it in groups of four
+                    if not re.fullmatch(r"[A-Za-z]{16}", pw):
+                        print(f"  That is not an app password: expected 16 letters, got {len(pw)} characters.")
+                        continue
+                if login_ok(pw):
+                    break
+                print("  The server did not accept this address and password.")
+            else:
+                sys.exit("Nothing was saved. Run setup-mail again when you have the password.")
+        print(green("✓ login works" + (" (saved password)" if reused else "")))
+    except EOFError:
+        sys.exit("\nNothing was saved. (setup-mail needs an interactive terminal.)")
+
+    new = {"from": email.utils.formataddr((name, addr), charset="utf-8") if name.isascii() else f"{name} <{addr}>",
+           "to": to, "smtp_host": host, "smtp_port": port, "smtp_user": addr}
+    if port != 465:
+        new["starttls"] = True
+    path = Path(cfg["_path"])
+    text = set_mail_values(path.read_text(encoding="utf-8"), new)
+    if text is None:
+        print(f"Could not edit {path} safely. Put these lines under [mail] yourself:")
+        print("\n".join(f"  {k} = {_toml_val(v)}" for k, v in new.items()))
+    else:
+        path.write_text(text, encoding="utf-8")
+        print(green(f"✓ settings saved in {path.name}"))
+    env = mail.get("password_env", "ARXIV_DIGEST_SMTP_PASSWORD")
+    if reused:
+        pass                                         # already in the keychain
+    elif save_keychain_password(addr, pw):
+        print(green("✓ password saved in the macOS keychain"))
+    else:
+        print(f"The password was not stored: send will ask for it each time (or set {env}).")
+    if os.environ.get(env):
+        print(f"※ {env} is set in this shell and takes priority over the keychain.")
+    print(f"\nReady. Emails go to: {', '.join(to)}" + ("  (+ bcc in config.toml)" if mail.get("bcc") else ""))
+    print(dim(f"next: python {Path(sys.argv[0]).name} send --week"))
+
+
 def cmd_send(args, cfg):
     mail = cfg.get("mail", {})
+    if args.test:                                    # same email, but only to yourself and not marked as sent
+        mail = {**mail, "to": [email.utils.parseaddr(mail.get("from", ""))[1]], "bcc": []}
+        cfg = {**cfg, "mail": mail}
     for k in ("from", "to", "smtp_host"):
         if not mail.get(k):
             sys.exit(f"Set `{k}` under [mail] in config.toml.")
+    ranged = args.date_from or args.date_to or args.days or args.week
     groups = collect(args, cfg)
+    if not groups and args.test and not ranged and not args.unsent_only:
+        print(dim("Everything is already sent; testing with the most recent week."))
+        args.week = "latest"
+        groups = collect(args, cfg)
     if not groups:
-        print("Nothing to send.")
+        print("Nothing to send." if ranged or args.test else
+              "Nothing to send: no unsent kept papers. To send a week again: send --week")
         return
     subject, body_md, body_html = render(cfg, groups)
+    if args.test:
+        subject = "[TEST] " + subject
     msg = build_message(cfg, subject, body_md, body_html)
     print(f"From:    {msg['From']}\nTo:      {msg['To']}" + (f"\nBcc:     {msg['Bcc']}" if msg["Bcc"] else ""))
     print(f"Subject: {subject}\n")
     print(body_md)
     try:
-        ok = input("Send this email? [y/N] ").strip().lower() == "y"
+        ok = input("Send this test email to yourself? [y/N] " if args.test
+                   else "Send this email? [y/N] ").strip().lower() == "y"
     except EOFError:
         ok = False
     if not ok:
@@ -1738,22 +1947,24 @@ def cmd_send(args, cfg):
         return
     env = mail.get("password_env", "ARXIV_DIGEST_SMTP_PASSWORD")
     user = mail.get("smtp_user")
-    pw = os.environ.get(env) or (getpass.getpass(f"SMTP password ({user}): ") if user else None)
+    pw = None
+    if user:
+        pw = os.environ.get(env) or keychain_password() or getpass.getpass(f"SMTP password ({user}): ")
     port = int(mail.get("smtp_port", 587))
-    ctx = ssl.create_default_context()
+    step = "connecting"
     try:
-        if port == 465:
-            server = smtplib.SMTP_SSL(mail["smtp_host"], port, context=ctx, timeout=60)
-        else:
-            server = smtplib.SMTP(mail["smtp_host"], port, timeout=60)
-            if mail.get("starttls", True):
-                server.starttls(context=ctx)
-        with server:
+        with smtp_connect(mail["smtp_host"], port, mail.get("starttls", True)) as server:
             if user:
+                step = "logging in"
                 server.login(user, pw or "")
+            step = "sending"
             server.send_message(msg)
     except Exception as e:
-        sys.exit(f"Sending failed: {e}")
+        sys.exit(f"Sending failed while {step}: {e}"
+                 + ("" if step == "sending" else "\nTo check the mail settings and password: setup-mail"))
+    if args.test:
+        print(f"Test email sent to {msg['To']}. Nothing was marked as sent.")
+        return
     mark_sent(cfg, groups)
     print(f"Sent: {sum(len(ps) for _, ps in groups)} papers over {len(groups)} day{'s' if len(groups) != 1 else ''}.")
 
@@ -1822,17 +2033,25 @@ def main(argv=None):
         p.add_argument("--from", dest="date_from", help="start date")
         p.add_argument("--to", dest="date_to", help="end date (default: today)")
         p.add_argument("--days", type=int, help="the last N days")
+        p.add_argument("-w", "--week", nargs="?", const="latest", metavar="DATE",
+                       help="Monday-Friday of the most recent stored week, or of the week containing DATE")
         p.add_argument("--unsent-only", action="store_true", help="with a date range, still only unsent papers")
+        if name == "send":
+            p.add_argument("-t", "--test", action="store_true",
+                           help="send it only to yourself (the from address), without marking papers as sent")
         if name == "digest":
             p.add_argument("-o", "--out", help="output folder (default: data_dir/out)")
             p.add_argument("--mark-sent", action="store_true",
                            help="if you send it from your own mail client: mark these papers as sent")
 
+    p = sub.add_parser("setup-mail", help="set up the email account: addresses, password, test login")
+    p.add_argument("--new-password", action="store_true", help="ask for the password even if a saved one works")
+
     args = ap.parse_args(argv)
     cfg = load_config(find_config(args.config))
     {"fetch": cmd_fetch, "review": cmd_review, "add": cmd_add, "rescore": cmd_rescore,
      "status": cmd_status, "show": cmd_show, "config": cmd_config, "remove": cmd_remove, "digest": cmd_digest,
-     "send": cmd_send}[args.cmd](args, cfg)
+     "send": cmd_send, "setup-mail": cmd_setup_mail}[args.cmd](args, cfg)
 
 
 if __name__ == "__main__":

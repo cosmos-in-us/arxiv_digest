@@ -128,16 +128,23 @@ python arxiv_digest.py send       # show the same content and send via SMTP only
 - Authors: 1 author = surname, 2 = `A & B`, 3+ = `A et al.`
 - `digest` writes `.md` (the text above), `.html` (email body with links) and `.eml` (a draft your mail client can open) to `arxiv_data/out/`.
 - Sent papers are marked and left out of the next default `digest` / `send`. If you send from your own mail client, run `digest --mark-sent`.
-- Date range: `--days 7`, `--from 10/26 --to 10/30` (a range also includes already-sent papers; add `--unsent-only` to skip them).
+- `send --test` : send the same email only to yourself (the `from` address; no `to` or `bcc`), with `[TEST]` in the subject. Papers are not marked as sent. Works with `--week` etc. If everything is already sent, it uses the most recent week.
+- One week, Monday to Friday: `send --week` (the most recent stored week) or `send --week 12/16` (the week containing that date). Same for `digest`.
+- Date range: `--week`, `--days 7`, `--from 10/26 --to 10/30` (a range also includes already-sent papers; add `--unsent-only` to skip them).
 - `status` : per date, total / pending / below / kept / dropped / unsent (total = pending + below + kept + dropped; an `all` row when there are several dates)
 
 ### SMTP
 
-Put the server under `[mail]` in `config.toml` and pass the password via an environment variable (otherwise `send` asks for it).
-
 ```bash
-export ARXIV_DIGEST_SMTP_PASSWORD='your app password'
+python arxiv_digest.py setup-mail     # once, or again to change an address
 ```
+
+It asks for your address, the recipients and the password, finds a port that works (465 or 587), tests the login,
+and only then saves: the settings to `[mail]` in `config.toml`, the password to the macOS keychain. It sends nothing.
+Running it again reuses the saved password as long as the sender stays the same; `--new-password` asks for a new one.
+
+`send` looks for the password in the environment variable `ARXIV_DIGEST_SMTP_PASSWORD`, then in the keychain, and otherwise asks.
+On other systems the password is not stored, so use the environment variable or type it. You can also edit `[mail]` by hand.
 
 Gmail needs an **app password** (requires 2-step verification), not your account password.
 
