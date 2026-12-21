@@ -1,167 +1,161 @@
 # arxiv_digest
 
-A small command-line tool for keeping up with arXiv:
+Read the arXiv papers that matter to you, and skip the rest.
 
-1. **fetch** a day's arXiv listing and **pre-filter** it with your own weighted keywords,
-2. **review** the candidates and decide yourself what to keep,
-3. turn the kept papers into a **per-date email digest** and send it.
+Set your own keywords, and this command-line tool will:
 
-Single Python file, standard library only (Python 3.11+).
+1. **fetch** the daily arXiv listing and score every paper against your keywords,
+2. let you **review** the best matches and keep or drop each one,
+3. **send** the papers you kept as an email digest.
 
-```
-10/26/MON
+It is a single Python file with no packages to install (Python 3.11+).
 
-* [[abs](https://arxiv.org/abs/2610.02583v1)][[pdf](https://arxiv.org/pdf/2610.02583v1)] DESI Interacting Dwarfs Survey: ... (Mićić & Kaviraj)
-* [[abs](https://arxiv.org/abs/2610.03300v1)][[pdf](https://arxiv.org/pdf/2610.03300v1)] Merger remnant in TXS 1033+026 - I: ... (Aditya et al.)
-```
+**Contents:** [Quick start](#quick-start) · [Commands](#commands) · [Reviewing](#reviewing-papers) · [Keywords](#keywords-and-scoring) · [Email](#sending-the-email) · [Past dates](#past-dates) · [Redoing a date](#redoing-a-date) · [More](#more)
 
-## Setup
+## Quick start
 
 ```bash
-cp config.example.toml config.toml   # then edit categories, keywords and mail settings
+git clone https://github.com/cosmos-in-us/arxiv_digest.git
+cd arxiv_digest
+cp config.example.toml config.toml
 ```
 
-`config.toml` (your email settings) and `arxiv_data/` (your decisions) are listed in `.gitignore`.
+Open `config.toml` and set your arXiv categories and keywords. A higher number means more interesting:
 
-## Daily workflow
+```toml
+[filter]
+categories = ["astro-ph.GA", "astro-ph.CO"]
+threshold = 4            # papers scoring at least this are shown for review
+
+[keywords]
+"dwarf galax" = 3
+"tidal" = 1.5
+```
+
+Then, every day:
 
 ```bash
-python arxiv_digest.py fetch      # today's listing (rss.arxiv.org) → score → list candidates
-python arxiv_digest.py review     # go through candidates: y (keep) / n (drop)
+python3 arxiv_digest.py fetch      # get today's listing
+python3 arxiv_digest.py review     # y = keep, n = drop
+python3 arxiv_digest.py show -k    # see what you kept
 ```
 
-- `review -l` : pick from a numbered list in one go, e.g. `1 3 5-7` (**the rest are dropped**)
-- `review --all` : also include papers below the threshold (to check you did not miss anything)
-- `review --low` : only papers below the threshold, by score
-- `review --redo -d 10/26` : include papers you already decided
-- `show -d 12/14` : list a date's papers by score, one line each: `✓ title (authors)`, **read-only**
-  (divider at the threshold; ✓ kept ✗ dropped · candidate). Long titles are shortened to fit the terminal.
-  `--low` below threshold only, `-n 20` top 20, `--min 2` score ≥ 2, `-v` also show score, keywords and abs links
-- `show --kept` (`-k`) : only the papers you kept (y). `show -k -d 12/14` for one date,
-  `show -k --days 7` for every stored date in the last 7 days (with a total at the end). `· sent` marks papers already emailed.
-- Keys in review: `y` keep, `n` drop, `Enter` skip (stays undecided), `a` full abstract, `o` open abs page, `l` list view, `b` back, `q` quit.
-  Every decision is saved immediately.
-- **List view** (`l` during review): a full-screen list of the queue, one line per paper: `score  title (authors)`.
-  Green = kept, red = dropped, `·` = candidate, dimmed = below threshold.
+To email the papers you kept, see [Sending the email](#sending-the-email).
 
-  | Key | Action |
-  |---|---|
-  | `↑` `↓` / `j` `k`, `PgUp` `PgDn`, `g` `G` | move |
-  | `Enter` | open that paper's review page |
-  | `y` / `n` | keep / drop the paper (or every selected paper) |
-  | `Space` | select / unselect (then `y` / `n` applies to the selection) |
-  | `Y` / `N` (press twice) | keep / drop **every undecided paper from the cursor down** |
-  | `u` | undo: back to its original state (candidate / below threshold) |
-  | `h` | hide / show decided papers |
-  | `o` | open abs page |
-  | `q` / `Esc` / `l` | back to the paper you were reviewing · `Q` quit review |
+Your settings (`config.toml`) and decisions (`arxiv_data/`) stay on your computer; git ignores both.
 
-  Changes are saved immediately. Papers you decided in the list are skipped when the one-by-one review moves on,
-  so e.g. `review --all` → look at the top few → `l` → `N` `N` on the first uninteresting one finishes the date.
-- Colours: in titles and abstracts **yellow** = your keywords. Below the title, a **cyan `key phrases:`** line shows automatic key phrases.
-  - Key phrases are 1–3 word phrases that are frequent in this abstract but rare across all stored papers (TF-IDF), skipping text your keywords already matched.
-  - Number per paper: `[review] auto_keywords = 5` in `config.toml`; just this run: `review --auto 3`; off: `--auto 0`.
-  - Display only — they do not affect scoring. If one keeps showing up, add it to `[keywords]`.
-  - With few stored papers (the first days) common words can slip in; it improves as papers accumulate.
+## Commands
 
-Add a paper that was not in any listing: `python arxiv_digest.py add 2610.02583 -d 10/26`
-
-### Past dates
-
-Give `-d` and the listing for that date is looked up automatically.
-
-| Date | Source |
+| Command | What it does |
 |---|---|
-| today's announcement | RSS (`rss.arxiv.org`) |
-| past week (5 announcement days) | listing page `arxiv.org/list/<category>/pastweek` + abstracts from the arXiv API |
-| older | arXiv catchup page `arxiv.org/catchup/<category>/<date>` |
+| `fetch` | get a listing and score it |
+| `review` | keep or drop papers |
+| `show` | list a date's papers (changes nothing) |
+| `status` | count the papers per date: undecided, kept, dropped, not yet emailed |
+| `add 2610.02583` | keep a paper that was not in any listing (`-d 10/26` to choose the date) |
+| `digest` | build the email and save it as files, without sending |
+| `send` | send the email, after a preview |
+| `setup-mail` | set up your email account |
+| `rescore` | recompute scores after changing keywords |
+| `config` | see which settings each date was scored with |
+| `remove` | delete a date fetched by mistake |
 
-```bash
-python arxiv_digest.py fetch -d 12/11          # that day's listing
-python arxiv_digest.py fetch --week            # every day of the past week at once
-python arxiv_digest.py fetch --week --reset    # the past week, from scratch
+Add `-h` to any command to see its options. Dates can be written as `2026-10-26`, `10/26`, `today` or `yesterday`.
+
+## Reviewing papers
+
+`review` shows one paper at a time. Every decision is saved immediately, so you can stop whenever you like.
+
+| Key | Action |
+|---|---|
+| `y` / `n` | keep / drop |
+| `Enter` | skip (stays undecided) |
+| `a` | show the full abstract |
+| `o` | open the arXiv page |
+| `l` | open the list view |
+| `b` / `q` | back / quit |
+
+Your keywords are highlighted in **yellow**. The **cyan** line shows key phrases picked out automatically.
+
+| Option | Papers to review |
+|---|---|
+| `review` | undecided papers at or above the threshold |
+| `review --all` | also those below the threshold |
+| `review --low` | only those below the threshold |
+| `review --redo -d 10/26` | also those you already decided |
+| `review -l` | pick by number, e.g. `1 3 5-7` (**all others are dropped**) |
+
+### List view
+
+Press `l` during a review to see all the titles at once and decide many of them quickly.
+
+```
+▶ ✓   7.5  A paper you kept (Smith et al.)
+  ✗   5.0  A paper you dropped (Lee & Kim)
+  ·   4.5  A paper still to decide (Garcia et al.)
+      1.0  A paper below the threshold (Chen)
 ```
 
-- Dates without an announcement (weekends/holidays) are reported and nothing is stored.
-- The tool waits 3 s between requests to arXiv. A week costs one listing request per category plus about one API request per day.
-- If the catchup page does not serve a date that old, use that day's arXiv mailing instead:
+| Key | Action |
+|---|---|
+| `↑` `↓` or `j` `k` | move (`PgUp` `PgDn` by page, `g` `G` to the top / bottom) |
+| `Enter` | open that paper's review page |
+| `y` / `n` | keep / drop |
+| `Space` | select several papers; `y` / `n` then applies to all of them |
+| `Y` / `N`, pressed twice | keep / drop **every undecided paper from here down** |
+| `u` | undo |
+| `h` | hide or show decided papers |
+| `o` | open the arXiv page |
+| `q`, `Esc` or `l` | back to the review |
+| `Q` | quit |
 
-```bash
-python arxiv_digest.py fetch -f arxiv_mail_1026.eml -d 2026-10-26   # mailing (.eml / .txt)
-python arxiv_digest.py fetch -f saved_feed.xml                       # a saved RSS file
-```
+> **Tip:** run `review --all`, look at the top few, press `l`, move to the first paper you don't care about, and press `N` `N`. The whole date is done.
 
-## Redoing a date
+### Looking back
 
-From lightest to heaviest (examples use `-d 12/14`; `yesterday` etc. also work).
+`show` lists papers by score: ✓ kept, ✗ dropped, · undecided.
 
-| What you want | Command | Existing keep/drop decisions |
-|---|---|---|
-| just look at the day again, by score | `show -d 12/14` | unchanged |
-| pick more from papers below the threshold | `review --low -d 12/14` | unchanged (new picks are added) |
-| go through everything you decided again | `review --redo -d 12/14` | re-decided (Enter keeps the old decision) |
-| … including papers below the threshold | `review --redo --all -d 12/14` | re-decided |
-| rescore the day after changing keywords / threshold | `rescore -d 12/14`, then `review -d 12/14` | unchanged (all scores recomputed; only undecided papers are re-split into candidate / below) |
-| clear the decisions and re-split everything by the new scores | `rescore --reset-decisions -d 12/14`, then `review -d 12/14` | **cleared** (sent marks are kept) |
-| fetch the listing again and start over | `fetch --reset -d 12/14`, then `review -d 12/14` | **cleared** |
-| delete a date that was fetched by mistake | `remove -d 12/14` | **cleared** (kept in `arxiv_data/trash/`) |
+| Command | Shows |
+|---|---|
+| `show` | the most recent date |
+| `show -d 12/14` | one date |
+| `show -k` | only papers you kept |
+| `show -k --days 7` | papers you kept in the last 7 days |
+| `show -v` | also scores, matched keywords and links |
 
-- `review --redo -l` (numbered list) keeps only the numbers you type and **overwrites all others as dropped**.
-- `fetch --reset` only works when the listing can be fetched again: today via RSS, the past week via the listing page,
-  older dates via the catchup page or that day's mailing (`-f`). If it cannot be fetched, the stored data is left untouched.
-- Today's listing appears in the RSS at midnight US Eastern (14:00 KST; 13:00 KST during US daylight saving time). Before that you get the previous day's listing.
+Narrow it down with `--low` (below the threshold), `-n 20` (top 20) or `--min 2` (score 2 or more). `· sent` marks papers already emailed.
 
-**If the date was already emailed**
+<details>
+<summary>About the automatic key phrases</summary>
 
-- Sent papers carry a sent mark. Re-deciding does not change the email that went out, and a paper marked kept again
-  will not be in the next default `digest` / `send` because of the sent mark.
-- To send a date again, give a range: `digest --from 12/14 --to 12/14` (a range includes already-sent papers).
-- `fetch --reset` / `remove` also clear the sent marks, so papers you keep afterwards go into the next email.
+- They are phrases of 1–3 words that are frequent in this abstract but rare in your other stored papers (TF-IDF). Text your keywords already match is skipped.
+- They do not affect the score. If a useful one keeps showing up, add it to `[keywords]`.
+- They improve as papers accumulate. In the first few days, common words can slip in.
+- Set how many to show with `auto_keywords = 5` under `[review]` in `config.toml`, or for one run with `review --auto 3` (`--auto 0` = off).
 
-## Building and sending the email
+</details>
 
-```bash
-python arxiv_digest.py digest     # group unsent kept papers by date, print them and save files
-python arxiv_digest.py send       # show the same content and send via SMTP only after you type y
-```
+## Keywords and scoring
 
-- Authors: 1 author = surname, 2 = `A & B`, 3+ = `A et al.`
-- `digest` writes `.md` (the text above), `.html` (email body with links) and `.eml` (a draft your mail client can open) to `arxiv_data/out/`.
-- Sent papers are marked and left out of the next default `digest` / `send`. If you send from your own mail client, run `digest --mark-sent`.
-- `send --test` : send the same email only to yourself (the `from` address; no `to` or `bcc`), with `[TEST]` in the subject. Papers are not marked as sent. Works with `--week` etc. If everything is already sent, it uses the most recent week.
-- One week, Monday to Friday: `send --week` (the most recent stored week) or `send --week 12/16` (the week containing that date). Same for `digest`.
-- Date range: `--week`, `--days 7`, `--from 10/26 --to 10/30` (a range also includes already-sent papers; add `--unsent-only` to skip them).
-- `status` : per date, total / pending / below / kept / dropped / unsent (total = pending + below + kept + dropped; an `all` row when there are several dates)
+A paper's score is the sum of:
 
-### SMTP
+| Match | Points |
+|---|---|
+| keyword in the abstract | its weight |
+| keyword in the title | its weight × `title_weight` |
+| author in `[authors]` | plus their weight |
+| word in `[exclude]` | minus its weight |
 
-```bash
-python arxiv_digest.py setup-mail     # once, or again to change an address
-```
+Papers at or above `threshold` come up in `review`. If you get too many or too few, change the threshold or the weights, then run `rescore`. Your keep/drop decisions are not changed.
 
-It asks for your address, the recipients and the password, finds a port that works (465 or 587), tests the login,
-and only then saves: the settings to `[mail]` in `config.toml`, the password to the macOS keychain. It sends nothing.
-Running it again reuses the saved password as long as the sender stays the same; `--new-password` asks for a new one.
+**Writing keywords**
 
-`send` looks for the password in the environment variable `ARXIV_DIGEST_SMTP_PASSWORD`, then in the keychain, and otherwise asks.
-On other systems the password is not stored, so use the environment variable or type it. You can also edit `[mail]` by hand.
+- Upper and lower case are the same, and a keyword matches the **start of a word**: `"galax"` finds *galaxy* and *galaxies*.
+- A space also matches a hyphen: `"dwarf galax"` finds *dwarf-galaxy*. Listing both spellings would count twice.
+- For anything more precise, start with `re:` to use a regular expression.
 
-Gmail needs an **app password** (requires 2-step verification), not your account password.
-
-## Scoring
-
-- A keyword in the abstract adds its weight; in the title it adds `weight × title_weight`.
-- Words under `[exclude]` subtract their weight; authors under `[authors]` add theirs.
-- Papers with a total ≥ `threshold` become candidates. If there are too many or too few, tune the threshold or weights and rescore:
-  - `rescore` : recompute every paper's score. Keep/drop decisions stay; only undecided papers are re-split into candidate / below.
-  - `rescore --reset-decisions` : also clear keep/drop decisions and re-split everything (asks first; `-y` to skip).
-  - without `-d DATE` it applies to every stored date.
-
-Keyword syntax:
-
-- plain keywords are case-insensitive and match the **start of a word**: `"galax"` matches galaxy, galaxies.
-- a space also matches a hyphen: `"dwarf galax"` matches dwarf-galaxy.
-- `re:` prefix = regular expression, **case-sensitive** (put `(?i)` at the start to ignore case). In TOML, use single quotes so `\b` stays as is:
+<details>
+<summary>Regular expression keywords</summary>
 
 ```toml
 're:\b(IllustrisTNG|Illustris|TNG|Horizon|NewHorizon)(?! Telescope)' = 1.5   # TNG50, TNG500, TNG-Cluster, …
@@ -169,40 +163,178 @@ Keyword syntax:
 're:(?i)(?<!star )(?<!globular )(?<!open )\bclusters?\b' = 3                  # galaxy clusters, not star clusters
 ```
 
-(`\b` = word boundary, `a|b` = either, `(?!…)` = not followed by, `(?<!…)` = not preceded by.
-Do not end a group with `|` — an empty alternative matches every paper.)
+- **Use single quotes.** In double quotes, TOML reads `\b` as a different character and the keyword silently never matches.
+- They are case-sensitive. Put `(?i)` at the start to ignore case.
+- `\b` = word boundary, `a|b` = either, `(?!…)` = not followed by, `(?<!…)` = not preceded by.
+- Do not end a group with `|`: an empty alternative matches every paper.
 
-## Config record per date
+</details>
 
-Each time `fetch` / `rescore` / `add` scores papers, the scoring part of the config (`[filter]` `[keywords]` `[exclude]` `[authors]`;
-not `[mail]` or `[review]`) is saved as a snapshot in `arxiv_data/configs/<ID>.json`, and the date records which ID it used, with a history.
-The ID is a hash of the content, so the same config gives the same ID and snapshots do not pile up.
+## Sending the email
+
+**1. Set up your account** (once, or again to change an address):
 
 ```bash
-python arxiv_digest.py status            # config ID per date, * if it differs from the current config
-python arxiv_digest.py config            # snapshots and the dates each was used for
-python arxiv_digest.py config -d 10/26   # config used that day, history, and the diff to the current config (+ added, - removed, ~ changed)
-python arxiv_digest.py config --show 3395498d > old.toml   # print an old config as TOML (paste into config.toml to go back)
+python3 arxiv_digest.py setup-mail
 ```
 
-To bring an old date in line with new keywords: `rescore -d DATE` (all scores recomputed, decisions kept).
-To re-decide as well: `rescore --reset-decisions -d DATE`.
+It asks for your address, the recipients and your password, and tests the login before saving anything. Gmail needs an [app password](https://myaccount.google.com/apppasswords) (this requires 2-step verification), not your normal password.
 
-## Fetching automatically (optional)
+**2. Send yourself a test:**
 
-The RSS switches to the new listing at midnight US Eastern (in Korea: around 14:00 KST Tue–Sat, 13:00 during US daylight saving time).
-Fetching earlier gives the previous day's listing, stored under its own date. Put only `fetch` in cron and do review/send by hand:
+```bash
+python3 arxiv_digest.py send --test
+```
+
+**3. Send it:**
+
+```bash
+python3 arxiv_digest.py send --week
+```
+
+You always see the recipients and the full email first, and nothing is sent until you type `y`. The email lists your papers by date:
+
+> **10/26/MON**
+>
+> * [[abs](https://arxiv.org/abs/2610.02583v1)][[pdf](https://arxiv.org/pdf/2610.02583v1)] DESI Interacting Dwarfs Survey: ... (Mićić & Kaviraj)
+> * [[abs](https://arxiv.org/abs/2610.03300v1)][[pdf](https://arxiv.org/pdf/2610.03300v1)] Merger remnant in TXS 1033+026 - I: ... (Aditya et al.)
+
+**Which papers are sent**
+
+| Option | Papers you kept |
+|---|---|
+| *(none)* | all that were not sent yet |
+| `--week` | Monday to Friday of the most recent stored week |
+| `--week 12/16` | Monday to Friday of the week containing that date |
+| `--days 7` | the last 7 days |
+| `--from 10/26 --to 10/30` | a range of dates |
+
+With a week or a range, papers you already sent are included again; add `--unsent-only` to leave them out. `digest` takes the same options.
+
+To add a greeting or a signature, set `intro` and `signature` under `[mail]` in `config.toml`.
+
+<details>
+<summary>Using your own mail app, and where the password is kept</summary>
+
+- `digest` saves the email in `arxiv_data/out/` as `.md`, `.html` and `.eml` (a draft your mail app can open). After sending it yourself, run `digest --mark-sent` so those papers are not sent again.
+- `send --test` goes only to your own address, has `[TEST]` in the subject and does not mark papers as sent. If everything is already sent, it uses the most recent week.
+- `setup-mail` saves the settings under `[mail]` in `config.toml` and the password in the macOS keychain. It picks a port that works (465 or 587).
+- Running `setup-mail` again reuses the saved password as long as the sender stays the same. Use `--new-password` to replace it.
+- On other systems the password is not saved. `send` asks for it, or reads it from the environment variable `ARXIV_DIGEST_SMTP_PASSWORD` (which comes first on a Mac too).
+
+</details>
+
+## Past dates
+
+```bash
+python3 arxiv_digest.py fetch -d 12/11     # one date
+python3 arxiv_digest.py fetch --week       # every day of the past week
+```
+
+arXiv has no listing on weekends and holidays; the tool tells you and stores nothing.
+
+<details>
+<summary>Where the listings come from, and very old dates</summary>
+
+| Date | Source |
+|---|---|
+| today's announcement | RSS (`rss.arxiv.org`) |
+| past week (5 announcement days) | `arxiv.org/list/<category>/pastweek`, with abstracts from the arXiv API |
+| older | `arxiv.org/catchup/<category>/<date>` |
+
+The tool waits 3 seconds between requests to arXiv. A week takes one listing request per category plus about one API request per day.
+
+If arXiv no longer serves a date, use that day's arXiv mailing or a saved RSS file:
+
+```bash
+python3 arxiv_digest.py fetch -f arxiv_mail_1026.eml -d 2026-10-26   # mailing (.eml / .txt)
+python3 arxiv_digest.py fetch -f saved_feed.xml                       # saved RSS file
+```
+
+</details>
+
+## Redoing a date
+
+From the lightest change to the heaviest:
+
+| What you want | Command | Your decisions |
+|---|---|---|
+| look at the day again | `show -d 12/14` | unchanged |
+| pick more from below the threshold | `review --low -d 12/14` | new picks are added |
+| go through your decisions again | `review --redo -d 12/14` | `Enter` keeps the old one |
+| … including below the threshold | `review --redo --all -d 12/14` | `Enter` keeps the old one |
+| apply new keywords or threshold | `rescore -d 12/14` | unchanged |
+| apply them and decide again | `rescore --reset-decisions -d 12/14` | **cleared** |
+| fetch again and start over | `fetch --reset -d 12/14` | **cleared** |
+| delete the date | `remove -d 12/14` | **cleared** (can be restored) |
+
+After `rescore` or `fetch --reset`, run `review -d 12/14`.
+
+<details>
+<summary>Details, and dates you already emailed</summary>
+
+- `rescore` without `-d` applies to every stored date. Only undecided papers move above or below the threshold.
+- `rescore --reset-decisions` asks first (`-y` to skip) and keeps the sent marks.
+- `review --redo -l` keeps only the numbers you type and **marks all others as dropped**.
+- If `fetch --reset` cannot get the listing again, your stored data is left untouched.
+- `remove` moves the file to `arxiv_data/trash/`. Move it back to restore it.
+
+**If the date was already emailed**
+
+- Papers you sent are marked, and a plain `digest` or `send` leaves them out even if you keep them again.
+- To send a date again, give a range: `send --from 12/14 --to 12/14`.
+- `fetch --reset` and `remove` clear the sent marks, so papers you keep afterwards go into the next email.
+
+</details>
+
+## More
+
+<details>
+<summary>Fetch automatically every day</summary>
+
+The new listing appears at midnight US Eastern (14:00 in Korea, 13:00 during US daylight saving time). Before that, `fetch` gets the previous day's listing and stores it under its own date.
+
+Put only `fetch` in cron, and run `review` and `send` yourself. This example is for a computer on Korean time:
 
 ```cron
 30 14 * * 2-6  cd /path/to/arxiv_digest && /usr/bin/python3 arxiv_digest.py fetch >> fetch.log 2>&1
 ```
 
-(The example is for a machine on Korean time; adjust it to yours.)
+cron may find an older Python than your terminal does; use the full path of a Python 3.11+ (`which python3`).
 
-If a date was fetched by mistake, `remove -d DATE` deletes it (moved to `arxiv_data/trash/`, so it can be restored).
-If most of a new listing is already stored under another nearby date, `fetch` warns you.
+If most of a new listing is already stored under a nearby date, `fetch` warns you.
 
-## Data
+</details>
 
-`arxiv_data/days/YYYY-MM-DD.json` holds every paper fetched for that date (title, authors, abstract, score, status).
-Status: `candidate` (undecided, at/above threshold) / `low` (undecided, below threshold) / `keep` / `drop`; sent papers carry a `sent` date.
+<details>
+<summary>Which settings was a date scored with?</summary>
+
+Each time papers are scored, the settings that affect scoring (`[filter]`, `[keywords]`, `[exclude]`, `[authors]`) are saved in `arxiv_data/configs/` under an ID, and the date remembers that ID. The same settings always give the same ID.
+
+```bash
+python3 arxiv_digest.py status            # ID per date; * = different from the current settings
+python3 arxiv_digest.py config            # all saved settings and the dates that used them
+python3 arxiv_digest.py config -d 10/26   # that date's settings, and what changed since (+ added, - removed, ~ changed)
+python3 arxiv_digest.py config --show 3395498d > old.toml   # get old settings back as TOML
+```
+
+</details>
+
+<details>
+<summary>How the data is stored</summary>
+
+`arxiv_data/days/YYYY-MM-DD.json` holds every paper fetched for that date: title, authors, abstract, score and status.
+
+| Status | Meaning |
+|---|---|
+| `candidate` | undecided, at or above the threshold |
+| `low` | undecided, below the threshold |
+| `keep` / `drop` | your decision |
+
+Papers you emailed also have a `sent` date.
+
+</details>
+
+## License
+
+[MIT](LICENSE)
